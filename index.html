@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Roman Tic Tac Toe</title>
+
+<style>
+body {
+  background: #020617;
+  color: white;
+  text-align: center;
+  font-family: Arial;
+}
+
+.board {
+  display: grid;
+  grid-template-columns: repeat(3, 100px);
+  gap: 10px;
+  justify-content: center;
+  margin-top: 20px;
+}
+
+.cell {
+  background: #1e293b;
+  height: 100px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-size: 24px;
+  cursor: pointer;
+}
+
+button {
+  margin: 10px;
+  padding: 10px;
+  background: #22c55e;
+  border: none;
+  color: white;
+}
+
+#status {
+  margin-top: 10px;
+  font-weight: bold;
+  color: #38bdf8;
+}
+</style>
+</head>
+
+<body>
+
+<h2>Roman Tic Tac Toe</h2>
+
+<button onclick="createGame()">Create Game</button>
+<input id="gameIdInput" placeholder="Enter Game ID">
+<button onclick="joinGame()">Join Game</button>
+
+<div id="gameIdDisplay"></div>
+<div id="status">Waiting...</div>
+
+<div class="board" id="board"></div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getFirestore, doc, setDoc, updateDoc, onSnapshot, getDoc } 
+from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { getAuth, onAuthStateChanged } 
+from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyAtVvPjdsj84mWqaG4-7SyjbljCnslZ1SM",
+  authDomain: "hendaa-1.firebaseapp.com",
+  projectId: "hendaa-1",
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const auth = getAuth(app);
+
+let user, gameId, gameRef;
+let notified = false;
+
+const boardDiv = document.getElementById("board");
+const statusDiv = document.getElementById("status");
+
+for (let i = 0; i < 9; i++) {
+  let cell = document.createElement("div");
+  cell.className = "cell";
+  cell.onclick = () => makeMove(i);
+  boardDiv.appendChild(cell);
+}
+
+onAuthStateChanged(auth, (u) => {
+  if (!u) window.location = "auth.html";
+  user = u;
+});
+
+window.createGame = async () => {
+  gameId = Math.random().toString(36).substring(2, 7);
+  gameRef = doc(db, "games", gameId);
+
+  await setDoc(gameRef, {
+    board: ["","","","","","","","",""],
+    currentPlayer: "P1",
+    players: { P1: user.uid },
+    availableNumbers: [1,2,3,4,5,6,7,8,9],
+    status: "waiting"
+  });
+
+  document.getElementById("gameIdDisplay").innerText = "Game ID: " + gameId;
+  statusDiv.innerText = "Waiting for opponent...";
+
+  listenGame();
+};
+
+window.joinGame = async () => {
+  gameId = document.getElementById("gameIdInput").value;
+  gameRef = doc(db, "games", gameId);
+
+  const snap = await getDoc(gameRef);
+
+  if (!snap.exists()) return alert("Game not found");
+
+  const data = snap.data();
+
+  // 🚫 Prevent same user joining
+  if (data.players.P1 === user.uid) {
+    return alert("You created this game. Cannot join again.");
+  }
+
+  // 🚫 Prevent joining full game
+  if (data.players.P2) {
+    return alert("Game already has 2 players");
+  }
+
+  await updateDoc(gameRef, {
+    "players.P2": user.uid,
+    status: "playing"
+  });
+
+  listenGame();
+};
+
+function listenGame() {
+  onSnapshot(gameRef, (docSnap) => {
+    const data = docSnap.data();
+    updateUI(data);
+
+    // 🔔 Notify when opponent joins
+    if (data.players.P2 && !notified) {
+      notified = true;
+      statusDiv.innerText = "Opponent Joined! Game Started 🎉";
+      alert("Opponent Joined!");
+    }
+
+    // Update turn status
+    if (data.players.P1 === user.uid) {
+      statusDiv.innerText += (data.currentPlayer === "P1") ? " | Your Turn" : " | Opponent Turn";
+    } else {
+      statusDiv.innerText += (data.currentPlayer === "P2") ? " | Your Turn" : " | Opponent Turn";
+    }
+  });
+}
+
+function updateUI(data) {
+  const cells = document.querySelectorAll(".cell");
+
+  data.board.forEach((val, i) => {
+    cells[i].innerText = val;
+  });
+}
+
+async function makeMove(index) {
+  const snap = await getDoc(gameRef);
+  let data = snap.data();
+
+  if (data.board[index] !== "") return;
+
+  let player = data.players.P1 === user.uid ? "P1" : "P2";
+
+  if (data.currentPlayer !== player) {
+    return alert("Not your turn");
+  }
+
+  let num = prompt("Enter number (1-9)");
+  num = parseInt(num);
+
+  if (!data.availableNumbers.includes(num)) {
+    return alert("Invalid number");
+  }
+
+  data.board[index] = num;
+  data.availableNumbers = data.availableNumbers.filter(n => n !== num);
+
+  let nextPlayer = data.currentPlayer === "P1" ? "P2" : "P1";
+
+  await updateDoc(gameRef, {
+    board: data.board,
+    availableNumbers: data.availableNumbers,
+    currentPlayer: nextPlayer
+  });
+
+  checkWin(data.board);
+}
+
+function checkWin(board) {
+  const combos = [
+    [0,1,2],[3,4,5],[6,7,8],
+    [0,3,6],[1,4,7],[2,5,8],
+    [0,4,8],[2,4,6]
+  ];
+
+  for (let c of combos) {
+    let sum = c.reduce((a,i)=>a+(board[i]||0),0);
+    if (sum === 15) {
+      alert("We have a winner!");
+    }
+  }
+}
+</script>
+
+</body>
+</html>
